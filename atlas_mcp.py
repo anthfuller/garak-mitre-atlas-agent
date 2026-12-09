@@ -417,6 +417,8 @@ def send_saved_run(folder, *, analyze, discovery_path=None, provider=None, model
         raise AtlasError("ATLAS timeout must be 30–1800 seconds.")
     folder, raw, text, summary, hashes = load_run(folder, analyze)
     import atlas_graph as graph
+    import atlas_citations as citations
+    citation_sources = citations.local_index(folder, analyze)
     target = graph.load_target(kumu_config) if include_graph else None
     prompt = graph.build_prompt(summary["garak_run_id"], text, target) if include_graph else text
     try:
@@ -516,13 +518,19 @@ def send_saved_run(folder, *, analyze, discovery_path=None, provider=None, model
         if include_graph:
             record["status"], response_text, record["response_notes"], record["graph"] = graph.describe_response(
                 safe_result, summary["garak_run_id"], target)
+            analysis = response_text
             response_text += graph.render_graph(record["graph"])
         else:
             record["status"], response_text, record["response_notes"] = describe_result(safe_result, markdown=True)
+            analysis = response_text
+        # Resolve only the analysis, before adding graph text or local locations.
+        record["evidence_citations"] = citations.check(analysis, text, citation_sources)
+        references = citations.render(record["evidence_citations"], folder, hashes)
         (archive / "atlas_response.md").write_text(
             "# ATLAS analysis (UNREVIEWED)\n\nRun ID: " + summary["garak_run_id"]
             + "\n\nProposed mappings are candidates pending analyst review and official-source verification."
-            + "\n\n" + response_text + "\n", encoding="utf-8", newline="")
+            + "\n\n" + citations.EVIDENCE_LIMIT
+            + "\n\n" + response_text + "\n\n" + clean(references, client.secrets) + "\n", encoding="utf-8", newline="")
     except (Exception, KeyboardInterrupt) as error:
         record["status"] = ("archive_incomplete_after_response" if result is not None else
                             "execution_unknown" if client.call_attempted else "failed_before_tool_call")

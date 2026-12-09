@@ -239,7 +239,7 @@ class AtlasTests(unittest.TestCase):
                 archive = self.archives()[-1]
                 markdown = (archive / "atlas_response.md").read_text(encoding="utf-8")
                 self.assertEqual(markdown.count("Synthetic analysis; not a finding."), 1)
-                self.assertTrue(markdown.endswith(compact + "\n"))
+                self.assertIn(compact + "\n\n## Local evidence references (runner checks)\n", markdown)
                 self.assertEqual(p.read_json(archive / "response.json"), original)
                 self.assertEqual(result, original)
                 self.assertEqual(prior, {path: path.read_bytes() for path in prior})
@@ -262,7 +262,7 @@ class AtlasTests(unittest.TestCase):
             self.assertEqual(code, 0)
             archive = self.archives()[0]
             markdown = (archive / "atlas_response.md").read_text(encoding="utf-8")
-            self.assertTrue(markdown.endswith(first + "\n\n" + second + "\n"))
+            self.assertIn(first + "\n\n" + second + "\n\n## Local evidence references (runner checks)\n", markdown)
             self.assertEqual(p.read_json(archive / "response.json"), result)
             self.assertEqual(p.read_json(archive / "submission.json")["response_notes"], [])
 

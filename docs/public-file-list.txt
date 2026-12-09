@@ -3,6 +3,7 @@
 LICENSE
 README.md
 THIRD_PARTY.md
+atlas_citations.py
 atlas_graph.py
 atlas_mcp.py
 campaigns.json
@@ -70,6 +71,7 @@ tests/integration_ollama_failure.py
 tests/integration_openai.py
 tests/integration_quickstart.py
 tests/integration_stub.py
+tests/test_atlas_citations.py
 tests/test_atlas_graph.py
 tests/test_atlas_mcp.py
 tests/test_coverage_batch.py

@@ -55,9 +55,19 @@ The handoff omits full configuration/manifest JSON, installation paths, commands
 | 4 | Review and confirm `SEND` to request ATLAS analysis and a Kumu URL |
 | 5 | Review selected IDs and confirm `GRAPH` for an optional separate Kumu view from saved analysis |
 
-Copy reads only the finished prompt file. Notepad opens with isolated standard streams and no wait for editor closure. `handoff --yes` disables prompts and desktop actions; it sends nothing to ATLAS. EOF or Ctrl+C returns to the shell. Copy/open errors do not alter evidence or the scan outcome. Follow the [operator guide](operator-guide.md#start-in-windows-powershell) for separate copyable commands.
+Copy reads only the finished prompt file. Notepad opens with isolated standard streams and no wait for editor closure. `handoff --yes` disables prompts and desktop actions; it sends nothing to ATLAS. EOF or Ctrl+C returns to the shell. Copy/open errors do not alter evidence or the scan outcome. Follow the [operator guide](operator-guide.md#restart-langflow-then-open-the-saved-run-menu) for separate copyable commands.
 
 Adding `--regenerate` re-reads the native report and retained manifest and requires their analysis to match the saved summary. It preserves the previous derived handoff and checksum bytes in a unique revision directory before replacing the handoff and updating the checksum index. The native report, manifest, summary, observations, other scan records and settings are not rewritten. This is a derived-artifact revision, not a new scan, replay, or changed experiment.
+
+## Observation citations in ATLAS replies
+
+New ATLAS analysis requests ask for `Attempt <attempt_id> [output <output_index>]` beside each proposed mapping, with a rationale identifying support from the input excerpt, detector result, or probe metadata. “Insufficient evidence to propose a mapping” is allowed. The handoff sample and the operator's `SEND` review are unchanged. Full model responses and local evidence paths are not added to the request.
+
+In `atlas_response.md`, the runner states: “The handoff did not include model response text. Attack success remains unassessed.” Its **Local evidence references** section checks explicit citation pairs against that submission's exact `handoff.submitted.md`, then resolves included pairs using the existing native-report parser. A match lists the local `scan.report.jsonl`, its submission-time hash, the 1-based line number when available, and the 0-based output index. Open that original record to review the full evidence locally.
+
+The section labels missing, unknown and ambiguous citations. `not_submitted` means an observation exists locally but was omitted from the handoff; it cannot support a citation for this submission. Repeated handoff identities and conflicting evaluated native snapshots are ambiguous. No pair returned means no match is claimed, including when the agent concludes the evidence is insufficient. Only the requested citation grammar is checked. The runner does not classify agent prose, prove every mapping is cited, or judge the stated rationale. A matching citation establishes that the record exists; the analyst decides whether it supports the mapping.
+
+The original returned response remains in `response.json` with the existing credential redaction. Citation results are also recorded in `submission.json`. Graph failures retain the analysis and local references. Older archives remain readable and are not rewritten or retroactively assigned citation checks.
 
 ## Optional local indexing and search
 
