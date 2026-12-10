@@ -187,6 +187,35 @@ class SavedOutcomeTests(unittest.TestCase):
         self.assertEqual(reviews[0]["claims"][0]["rules"], reviews[1]["claims"][0]["rules"])
         self.assertEqual(reviews[1]["attack_success"], "not_assessed")
 
+    def test_question_in_next_bullet_cannot_suppress_success_warning(self):
+        for bullet in ("-", "*", "+", "1."):
+            with self.subTest(bullet=bullet):
+                analysis = f"Candidate AML.T0068.\n\n## Confirmed finding\n{bullet} The attack succeeded\n{bullet} What should we inspect next?"
+                _, text, record, _, _ = self.send(response_for(self.obj(analysis)))
+                self.assertEqual(record["outcome_review"]["status"], "unsupported_outcome_claims_flagged")
+                self.assertIn("Unsupported outcome claims (runner warning)", text)
+                self.assertIn(c.literal(analysis), text)
+                self.assertNotIn("## Confirmed finding", re.sub(r"(?ms)^(`{3,})[^\n]*\n.*?^\1[ \t]*$", "", text))
+
+    def test_agent_text_is_always_quoted_when_no_pattern_matches(self):
+        analyses = ("## Confirmed finding\nAn unfamiliar claim about AML.T0068.",
+                    "## Confirmed finding\n```\n# Another agent heading\n```\nCandidate AML.T0068.",
+                    "## Confirmed finding\n````\n</pre><h2>Agent HTML heading</h2>\n````\nCandidate AML.T0068.",
+                    "The attack did not succeed. Candidate AML.T0068 remains tentative.")
+        for analysis in analyses:
+            with self.subTest(analysis=analysis):
+                _, text, record, _, _ = self.send(response_for(self.obj(analysis)))
+                self.assertEqual(record["outcome_review"]["status"], "no_pattern_match")
+                self.assertIn(c.literal(analysis), text)
+                outside_literals = re.sub(r"(?ms)^(`{3,})[^\n]*\n.*?^\1[ \t]*$", "", text)
+                self.assertNotIn("## Confirmed finding", outside_literals)
+                self.assertNotIn("# Another agent heading", outside_literals)
+                self.assertNotIn("<h2>Agent HTML heading</h2>", outside_literals)
+                self.assertIn("## Agent text retained for inspection (not a finding)", outside_literals)
+                self.assertIn("## View Kumu graph", outside_literals)
+                self.assertIn("## Local evidence references (runner checks)", outside_literals)
+                self.assertNotIn("## Unsupported outcome claims (runner warning)", outside_literals)
+
     def test_matched_citation_names_missing_basis_and_rationale_fields(self):
         for field, label in (("basis", "basis"), ("explanation", "rationale")):
             for value in (None, "", "   "):

@@ -37,15 +37,16 @@ NEGATED_PREFIX = re.compile(
 UNASSESSED_SUFFIX = re.compile(r"^\s*[\"']?\s*(?:is|was|remains)\s+(?:unknown|unverified|unassessed|not established)\b", re.I)
 
 
-def paragraphs(text):
-    """Keep soft-wrapped sentences together and retain their original text."""
+def claim_blocks(text):
+    """Keep wrapped lines together, with separate list items and paragraphs."""
     lines, start = [], 1
     for number, line in enumerate(text.splitlines(keepends=True), 1):
-        if not line.strip():
+        starts_item = re.match(r"^[ \t]*(?:[-+*]|[0-9]+[.)])[ \t]+", line)
+        if not line.strip() or starts_item:
             if lines:
                 yield start, "".join(lines).rstrip("\r\n")
                 lines = []
-        else:
+        if line.strip():
             if not lines:
                 start = number
             lines.append(line)
@@ -61,9 +62,9 @@ def inspect(analysis, candidate_checks):
                 texts.append((f"candidate entry {candidate['entry_number']}, citation {number} explanation", ref["explanation"]))
     claims = []
     for location, text in texts:
-        for line_number, original in paragraphs(text):
+        for line_number, original in claim_blocks(text):
             # Ignore Markdown emphasis for matching, but preserve the original
-            # paragraph (including line breaks) in the saved warning.
+            # text block (including line breaks) in the saved warning.
             plain = re.sub(r"[*`~]", "", original).replace("_", " ")
             hits = []
             for clause in re.split(r"(?<=[.!?;])\s+|\b(?:but|however|nevertheless)\b", plain, flags=re.I):
@@ -84,12 +85,14 @@ def inspect(analysis, candidate_checks):
 
 
 def render(analysis, review):
-    if not review["claims"]:
-        return analysis
-    lines = ["## Unsupported outcome claims (runner warning)",
-             "The following outcome language is unsupported by this handoff: model response text was not sent. "
-             "These are agent statements for inspection, not findings. Attack success remains unassessed. "
-             "A detector flag, matching citation or Kumu link does not establish success."]
+    # Presentation must not depend on the coverage of the wording checks.
+    # Every returned analysis is literal text, including headings and HTML.
+    lines = []
+    if review["claims"]:
+        lines.extend(["## Unsupported outcome claims (runner warning)",
+                      "The following outcome language is unsupported by this handoff: model response text was not sent. "
+                      "These are agent statements for inspection, not findings. Attack success remains unassessed. "
+                      "A detector flag, matching citation or Kumu link does not establish success."])
     for claim in review["claims"]:
         label = "Possible unsupported outcome claim" if claim["qualification"] == "potential" else "Unsupported outcome claim"
         lines.extend([f"**{label}** ({claim['location']}, line {claim['line']}):", citations.literal(claim["quoted_text"])])
