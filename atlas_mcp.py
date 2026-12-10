@@ -525,6 +525,8 @@ def send_saved_run(folder, *, analyze, discovery_path=None, provider=None, model
             analysis = response_text
         # Resolve only the analysis, before adding graph text or local locations.
         record["evidence_citations"] = citations.check(analysis, text, citation_sources)
+        record["evidence_citations"].update(candidate_mappings=citations.check_candidates(
+            safe_result, summary["garak_run_id"], text, citation_sources))
         references = citations.render(record["evidence_citations"], folder, hashes)
         (archive / "atlas_response.md").write_text(
             "# ATLAS analysis (UNREVIEWED)\n\nRun ID: " + summary["garak_run_id"]

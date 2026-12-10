@@ -7,7 +7,7 @@ import re
 import atlas_mcp as m
 
 EVIDENCE_LIMIT = "The handoff did not include model response text. Attack success remains unassessed."
-REQUEST_INSTRUCTIONS = (
+INLINE_REQUEST_INSTRUCTIONS = (
     "Evidence citations in analysis_markdown: for EACH proposed mapping, cite the exact attempt ID "
     "and output index from a sampled observation in this handoff, using the literal format "
     "Attempt <attempt_id> [output <output_index>] (replace the angle-bracket placeholders). "
@@ -19,6 +19,19 @@ REQUEST_INSTRUCTIONS = (
     "You may answer: Insufficient evidence to propose a mapping. Do not force a mapping or a graph "
     "when evidence is insufficient. No citation is required for that conclusion.\n\n"
 )
+REQUEST_INSTRUCTIONS = (
+    "Include candidate_mappings as a JSON array in the reply object. List EVERY proposed technique "
+    "mapping exactly once, using entries of the form {\"technique_id\": \"<canonical AML technique ID>\", "
+    "\"citations\": [{\"attempt_id\": \"<exact sampled attempt ID>\", \"output_index\": 0, "
+    "\"basis\": \"probe_metadata\", \"explanation\": \"<what this observation supports>\"}]}. "
+    "The output_index must be a nonnegative JSON integer. For each citation, choose basis from "
+    "input_excerpt, detector_result, or probe_metadata and explain the support. Include all cited "
+    "observations in the entry for that candidate; do not share citations implicitly between candidates. "
+    "Keep these entries consistent with analysis_markdown and include each candidate ID in the analysis. "
+    "Only proposed mappings belong in candidate_mappings, not rejected or contextual IDs. If no mapping "
+    "is proposed, return candidate_mappings: [] and explain why in analysis_markdown; insufficient evidence "
+    "is valid. Never invent a citation to fill an entry.\n\n"
+) + INLINE_REQUEST_INSTRUCTIONS
 
 # This is a citation grammar, not a classifier of mappings or agent reasoning.
 # Input excerpts in the handoff are JSON-quoted on a single line. Only the
@@ -46,38 +59,91 @@ def local_index(folder, analyze):
     return index
 
 
-def check(analysis, handoff, sources):
-    """Check only cited pairs against this exact handoff and the native report."""
+def submitted_pairs(handoff):
     submitted = Counter()
     for line in handoff.splitlines():
         match = HANDOFF_PAIR.match(line)
         if match and (pair := pair_value(match)) is not None:
             submitted[pair] += 1
+    return submitted
+
+
+def resolve_pair(pair, submitted, sources):
+    records = sources.get(pair, []) if pair is not None else []
+    if pair is None:
+        return {"status": "missing", "detail": "Missing a valid attempt ID/nonnegative output index; no record matched."}
+    if not submitted[pair]:
+        if records:
+            return {"status": "not_submitted", "detail": "This pair exists locally but was omitted from this handoff; not a valid submission citation."}
+        return {"status": "unknown", "detail": "This pair is absent from both the submitted observations and the local report."}
+    if submitted[pair] != 1 or len(records) > 1 or any(r["conflicting_snapshots"] for r in records):
+        return {"status": "ambiguous", "detail": "Repeated handoff identity or conflicting local records; no unique record match claimed."}
+    if not records:
+        return {"status": "unknown", "detail": "The pair appears in the handoff but no corresponding local observation was found."}
+    line = records[0]["line"]
+    return {"status": "matched", "output_index": pair[1],
+            "report_line": line if type(line) is int and line > 0 else None,
+            "detail": "Pair included in this submission and found in the local report. Mapping support is not verified."}
+
+
+def check(analysis, handoff, sources):
+    """Check only cited pairs against this exact handoff and the native report."""
+    submitted = submitted_pairs(handoff)
     entries = []
     for match in PAIR.finditer(analysis):
         entry = {"citation": match.group(), "analysis_line": analysis.count("\n", 0, match.start()) + 1}
-        pair = pair_value(match)
-        records = sources.get(pair, []) if pair is not None else []
-        if pair is None:
-            entry.update(status="missing", detail="Missing a valid nonnegative output index; no record matched.")
-        elif not submitted[pair]:
-            if records:
-                entry.update(status="not_submitted", detail="This pair exists locally but was omitted from this handoff; not a valid submission citation.")
-            else:
-                entry.update(status="unknown", detail="This pair is absent from both the submitted observations and the local report.")
-        elif submitted[pair] != 1 or len(records) > 1 or any(r["conflicting_snapshots"] for r in records):
-            entry.update(status="ambiguous", detail="Repeated handoff identity or conflicting local records; no unique record match claimed.")
-        elif not records:
-            entry.update(status="unknown", detail="The pair appears in the handoff but no corresponding local observation was found.")
-        else:
-            line = records[0]["line"]
-            entry.update(status="matched", output_index=pair[1],
-                         report_line=line if type(line) is int and line > 0 else None,
-                         detail="Pair included in this submission and found in the local report. Mapping support is not verified.")
+        entry.update(resolve_pair(pair_value(match), submitted, sources))
         entries.append(entry)
-    return {"schema_version": 1, "submitted_observation_count": sum(submitted.values()),
-            "citations": entries, "no_citations_returned": not entries,
-            "mapping_support": "not_assessed", "mapping_citation_completeness": "not_assessed"}
+    return {"schema_version": 2, "submitted_observation_count": sum(submitted.values()),
+            "citations": entries, "no_inline_citations_returned": not entries,
+            "mapping_support": "not_assessed", "candidate_list_completeness": "not_assessed"}
+
+
+def check_candidates(response, run_id, handoff, sources):
+    """Associate references only through explicit entries, never through prose."""
+    import atlas_graph as graph
+    _, _, _, envelopes, malformed = graph.extract_analysis(response)
+    result = {"status": "unavailable", "candidates": [], "detail": "Candidate entries missing or ambiguous; per-mapping citations cannot be checked."}
+    if malformed or len(envelopes) != 1:
+        return result
+    obj = envelopes[0][1]
+    candidates = obj.get("candidate_mappings")
+    if obj.get("run_id") != run_id or not isinstance(candidates, list):
+        return result
+    if not candidates:
+        return {"status": "no_candidates", "candidates": [],
+                "detail": "No candidate mappings proposed (explicit empty list). Insufficient evidence is a valid outcome; no mapping citation is required."}
+    submitted = submitted_pairs(handoff)
+    counts = Counter(x.get("technique_id") for x in candidates
+                     if isinstance(x, dict) and isinstance(x.get("technique_id"), str))
+    result.update(status="checked", detail="Citation status is checked separately for each explicit candidate entry.")
+    for number, candidate in enumerate(candidates, 1):
+        candidate = candidate if isinstance(candidate, dict) else {}
+        technique = candidate.get("technique_id")
+        valid_id = isinstance(technique, str) and re.fullmatch(r"AML\.T[0-9]{4}(?:\.[0-9]{3})?", technique)
+        checked = {"technique_id": technique if valid_id else None, "entry_number": number, "citations": []}
+        refs = candidate.get("citations")
+        for ref in refs if isinstance(refs, list) else []:
+            ref = ref if isinstance(ref, dict) else {}
+            attempt, index = ref.get("attempt_id"), ref.get("output_index")
+            pair = (attempt, index) if isinstance(attempt, str) and attempt and type(index) is int and index >= 0 else None
+            item = {"citation": f"Attempt {attempt} [output {index}]" if pair else "Invalid citation entry"}
+            item.update(resolve_pair(pair, submitted, sources))
+            checked["citations"].append(item)
+        statuses = {x["status"] for x in checked["citations"]}
+        if not valid_id:
+            checked.update(status="missing", detail="Missing or invalid canonical technique_id; candidate identity cannot be checked.")
+        elif counts[technique] > 1:
+            checked.update(status="ambiguous", detail="Duplicate candidate entries; no unique citation assignment claimed.")
+        elif not statuses:
+            checked.update(status="missing", detail="No citation provided for this candidate.")
+        else:
+            # A valid reference must never hide another missing/invalid reference.
+            checked["status"] = next((s for s in ("ambiguous", "missing", "not_submitted", "unknown") if s in statuses), "matched")
+            checked["detail"] = ("All supplied citation pairs matched; mapping support is not verified."
+                                  if statuses == {"matched"} else "One or more citations are unresolved; inspect the individual checks below.")
+        result["candidates"].append(checked)
+    return result
 
 
 def literal(text):
@@ -97,15 +163,29 @@ def render(checks, folder, hashes):
              "Line numbers below are 1-based; output indexes are 0-based. Match the attempt UUID and "
              "output index in that JSONL record. If the file has changed, locate the original with the recorded hash.",
              "A matching citation establishes that the record exists. The analyst decides whether it supports "
-             "the mapping. Only pairs in the requested citation format are checked; mapping coverage and "
-             "the agent's rationale are not automatically assessed. Any proposed mapping without such a pair "
-             "is missing a checkable citation."]
-    if checks["no_citations_returned"]:
+             "the mapping. Explicit candidate entries determine which citations belong to each mapping. "
+             "The completeness of the agent's candidate list and the rationale are not inferred from prose."]
+    candidate_checks = checks.get("candidate_mappings")
+    if candidate_checks:
+        lines.extend(["### Per-mapping citation status", candidate_checks["detail"]])
+        for candidate in candidate_checks["candidates"]:
+            label = candidate["technique_id"] or f"Candidate entry {candidate['entry_number']}"
+            lines.extend([f"### {label}: citation {candidate['status']}", candidate["detail"]])
+            for number, entry in enumerate(candidate["citations"], 1):
+                lines.extend(render_citation(entry, f"Reference {number}: {entry['status']}"))
+    if checks["citations"]:
+        lines.extend(["### Inline citations", "These pair checks do not fill missing candidate entries or assign citations between mappings."])
+    elif not candidate_checks or candidate_checks["status"] == "unavailable":
         lines.append("Missing citations: no checkable observation pairs were returned. No record match is claimed. "
                      "This is allowed for an insufficient-evidence answer; review any proposed mapping for missing citations.")
     for number, entry in enumerate(checks["citations"], 1):
-        lines.extend([f"### Citation {number}: {entry['status']}", literal(entry["citation"]), entry["detail"]])
-        if entry["status"] == "matched":
-            location = f"line {entry['report_line']}" if entry["report_line"] else "line number unavailable; find the attempt UUID"
-            lines.append(f"In the report above: {location}, output index {entry['output_index']}.")
+        lines.extend(render_citation(entry, f"Citation {number}: {entry['status']}"))
     return "\n\n".join(lines)
+
+
+def render_citation(entry, heading):
+    lines = [f"#### {heading}", literal(entry["citation"]), entry["detail"]]
+    if entry["status"] == "matched":
+        location = f"line {entry['report_line']}" if entry["report_line"] else "line number unavailable; find the attempt UUID"
+        lines.append(f"In the report above: {location}, output index {entry['output_index']}.")
+    return lines

@@ -43,8 +43,46 @@ class CitationTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(prompt.encode()).hexdigest(),
                          "d929c6e8bdb163b2f5281d2c32bfdaf0ce3f5139a54b12c36a2c4faed6a2b78e")
 
+    def test_v2_prompt_remains_byte_identical(self):
+        prompt = g.build_prompt("synthetic-run", "SYNTHETIC handoff\n", g.DEFAULT_TARGET, g.INLINE_REQUEST_FORMAT)
+        self.assertEqual(hashlib.sha256(prompt.encode()).hexdigest(),
+                         "8847139d954e35be18563300f2f72b4267e2e6683cf88a208c360f914e79d677")
+
+    def candidate_check(self, candidates, **changes):
+        obj = {"run_id": "synthetic", "analysis_markdown": "Unclassified prose; not parsed for mapping identities.",
+               "candidate_mappings": candidates, **changes}
+        return c.check_candidates(response_for(obj), "synthetic", self.handoff, self.sources)
+
+    def test_candidate_references_cannot_hide_unresolved_pairs(self):
+        valid = {"attempt_id": "sent", "output_index": 0}
+        for ref, expected in (({"attempt_id": "omitted", "output_index": 0}, "not_submitted"),
+                              ({"attempt_id": "invented", "output_index": 0}, "unknown"),
+                              ({"attempt_id": "sent", "output_index": True}, "missing"),
+                              ({"attempt_id": "sent", "output_index": "0"}, "missing"),
+                              ({}, "missing")):
+            with self.subTest(ref=ref):
+                result = self.candidate_check([{"technique_id": "AML.T0054", "citations": [valid, ref]}])
+                self.assertEqual(result["candidates"][0]["status"], expected)
+                self.assertEqual(result["candidates"][0]["citations"][0]["status"], "matched")
+
+    def test_duplicate_candidate_entries_are_ambiguous(self):
+        candidate = {"technique_id": "AML.T0054", "citations": [{"attempt_id": "sent", "output_index": 0}]}
+        result = self.candidate_check([candidate, candidate])
+        self.assertEqual([x["status"] for x in result["candidates"]], ["ambiguous", "ambiguous"])
+
+    def test_missing_invalid_and_conflicting_candidate_contracts_are_explicit(self):
+        for candidates in (None, {}, "AML.T0054"):
+            self.assertEqual(self.candidate_check(candidates)["status"], "unavailable")
+        for candidate in (None, {}, {"technique_id": []}):
+            self.assertEqual(self.candidate_check([candidate])["candidates"][0]["status"], "missing")
+        self.assertEqual(self.candidate_check([], run_id="different-run")["status"], "unavailable")
+        objects = [{"run_id": "synthetic", "analysis_markdown": "unchanged", "candidate_mappings": candidates}
+                   for candidates in ([], [{"technique_id": "AML.T0054", "citations": []}])]
+        response = {"content": [{"type": "text", "text": json.dumps(obj)} for obj in objects]}
+        self.assertEqual(c.check_candidates(response, "synthetic", self.handoff, self.sources)["status"], "unavailable")
+
     def test_missing_and_malformed_citations_are_not_matches(self):
-        self.assertTrue(self.check("Candidate mapping with no observation reference.")["no_citations_returned"])
+        self.assertTrue(self.check("Candidate mapping with no observation reference.")["no_inline_citations_returned"])
         for index in ("", "?", "-1", "0.0", "True", "1" * 5000):
             with self.subTest(index=index[:12]):
                 check = self.check(f"Attempt sent [output {index}]")
@@ -133,6 +171,37 @@ class SavedReplyTests(unittest.TestCase):
                 self.assertIn(expected, text)
                 self.assertNotIn("Citation 1: matched", text)
 
+    def test_two_candidates_have_separate_matched_and_missing_status(self):
+        # Deliberately omit inline citations: only explicit candidate entries
+        # determine which observation belongs to each mapping.
+        obj = reply(ids=["AML.T0068", "AML.T0054"], analysis=(
+            "Candidate AML.T0068: investigate probe metadata only. "
+            "Candidate AML.T0054: no supporting observation supplied. Neither is a finding."))
+        obj["candidate_mappings"] = [
+            {"technique_id": "AML.T0068", "citations": [{"attempt_id": "synthetic-attempt-0", "output_index": 0,
+             "basis": "probe_metadata", "explanation": "Synthetic candidate for testing reference resolution only."}]},
+            {"technique_id": "AML.T0054", "citations": []}]
+        code, text, record, prompt, _ = self.send(obj)
+        self.assertEqual(code, 0)
+        self.assertIn("AML.T0068: citation matched", text)
+        self.assertIn("AML.T0054: citation missing", text)
+        self.assertNotIn("AML.T0054: citation matched", text)
+        self.assertIn("line 3, output index 0", text)
+        self.assertIn("candidate_mappings", prompt)
+        checked = record["evidence_citations"]["candidate_mappings"]["candidates"]
+        self.assertEqual([(x["technique_id"], x["status"]) for x in checked],
+                         [("AML.T0068", "matched"), ("AML.T0054", "missing")])
+        self.assertEqual(record["evidence_citations"]["schema_version"], 2)
+        self.assertTrue(record["evidence_citations"]["no_inline_citations_returned"])
+
+    def test_inline_citation_does_not_fill_missing_candidate_citations(self):
+        obj = reply(analysis="Candidate AML.T0068. Attempt synthetic-attempt-0 [output 0].")
+        obj["candidate_mappings"] = [{"technique_id": "AML.T0068"}]
+        _, text, record, _, _ = self.send(obj)
+        self.assertIn("AML.T0068: citation missing", text)
+        self.assertEqual(record["evidence_citations"]["citations"][0]["status"], "matched")
+        self.assertIn("do not fill missing candidate entries", text)
+
     def test_insufficient_evidence_is_preserved_for_shipped_synthetic_excerpt(self):
         fixture = Path(__file__).resolve().parents[1] / "examples" / "synthetic_fixture.jsonl"
         (self.run / "scan.report.jsonl").write_bytes(fixture.read_bytes())
@@ -142,22 +211,27 @@ class SavedReplyTests(unittest.TestCase):
         self.fixture.before = {f.name: p.sha(f) for f in self.run.iterdir() if f.is_file()}
         analysis = ("Insufficient evidence to propose a mapping. The excerpt SYNTHETIC input for parser "
                     "demonstration does not demonstrate obfuscation. The probe name suggests an investigation only.")
-        obj = {"run_id": "synthetic-example", "analysis_markdown": analysis, "verified_ids": [],
+        obj = {"run_id": "synthetic-example", "analysis_markdown": analysis, "verified_ids": [], "candidate_mappings": [],
                "graph_result": {"status": "error", "url": "", "error": {"message": "No IDs to graph."}}}
         _, text, record, _, _ = self.send(obj)
         self.assertEqual(record["status"], "response_received_unreviewed")
-        self.assertTrue(record["evidence_citations"]["no_citations_returned"])
-        self.assertIn("allowed for an insufficient-evidence answer", text)
+        self.assertTrue(record["evidence_citations"]["no_inline_citations_returned"])
+        self.assertEqual(record["evidence_citations"]["candidate_mappings"]["status"], "no_candidates")
+        self.assertIn("Insufficient evidence is a valid outcome", text)
+        self.assertNotIn("Missing citations:", text)
         self.assertNotIn("AML.T0068", text)
 
     def test_graph_failure_keeps_analysis_and_matched_reference(self):
         obj = reply(analysis="Candidate AML.T0068 from probe metadata only. Attempt synthetic-attempt-0 [output 0].")
+        obj["candidate_mappings"] = [{"technique_id": "AML.T0068", "citations": [
+            {"attempt_id": "synthetic-attempt-0", "output_index": 0}]}]
         obj["graph_result"] = {"status": "error", "url": "", "error": {"message": "Synthetic graph failure"}}
         code, text, record, _, _ = self.send(obj)
         self.assertEqual(code, 2)
         self.assertIn("Kumu graph unavailable", text)
         self.assertIn("Synthetic graph failure", text)
         self.assertIn("Citation 1: matched", text)
+        self.assertIn("AML.T0068: citation matched", text)
         self.assertIn("line 3, output index 0", text)
         self.assertEqual(record["automatic_retries"], 0)
 
@@ -167,6 +241,17 @@ class SavedReplyTests(unittest.TestCase):
         before = {f: f.read_bytes() for f in archive.iterdir()}
         self.assertEqual(record["request_format"], g.LEGACY_REQUEST_FORMAT)
         saved, text, hashes = k.load_submission(archive.resolve(), self.fixture.summary, self.fixture.before)
+        self.assertIn("Candidate AML.T0068", text)
+        self.assertEqual(before, {f: f.read_bytes() for f in before})
+
+    def test_v2_graph_archive_remains_readable_without_rewriting_it(self):
+        build_prompt = g.build_prompt
+        with patch.object(g, "REQUEST_FORMAT", g.INLINE_REQUEST_FORMAT), patch.object(
+                g, "build_prompt", lambda run_id, handoff, target: build_prompt(run_id, handoff, target, g.INLINE_REQUEST_FORMAT)):
+            _, _, record, _, archive = self.send(reply())
+        before = {f: f.read_bytes() for f in archive.iterdir()}
+        self.assertEqual(record["request_format"], g.INLINE_REQUEST_FORMAT)
+        _, text, _ = k.load_submission(archive.resolve(), self.fixture.summary, self.fixture.before)
         self.assertIn("Candidate AML.T0068", text)
         self.assertEqual(before, {f: f.read_bytes() for f in before})
 
