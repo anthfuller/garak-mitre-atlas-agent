@@ -12,8 +12,9 @@ import kumu_mcp as k
 # adding later formats so historical submissions continue to verify.
 LEGACY_REQUEST_FORMAT = "atlas_analysis_with_graph_v1"
 INLINE_REQUEST_FORMAT = "atlas_analysis_with_graph_v2"
-REQUEST_FORMAT = "atlas_analysis_with_graph_v3"
-REQUEST_FORMATS = (LEGACY_REQUEST_FORMAT, INLINE_REQUEST_FORMAT, REQUEST_FORMAT)
+CANDIDATE_REQUEST_FORMAT = "atlas_analysis_with_graph_v3"
+REQUEST_FORMAT = "atlas_analysis_with_graph_v4"
+REQUEST_FORMATS = (LEGACY_REQUEST_FORMAT, INLINE_REQUEST_FORMAT, CANDIDATE_REQUEST_FORMAT, REQUEST_FORMAT)
 UPSTREAM_COMMIT = "b2bca6438e99cb72752c27be1728f062b6f943ca"
 DEFAULT_TARGET = {
     "expected_project_id": "99b02113875c5b03b510b4b6968b2566",
@@ -42,7 +43,10 @@ def build_prompt(run_id, handoff, target, request_format=REQUEST_FORMAT):
         return citations.INLINE_REQUEST_INSTRUCTIONS + prompt
     prompt = prompt.replace("with keys run_id, analysis_markdown, verified_ids, graph_result.",
                             "with keys run_id, analysis_markdown, candidate_mappings, verified_ids, graph_result.")
-    return citations.REQUEST_INSTRUCTIONS + prompt
+    if request_format == CANDIDATE_REQUEST_FORMAT:
+        return citations.REQUEST_INSTRUCTIONS + prompt
+    import atlas_outcomes as outcomes
+    return outcomes.REQUEST_INSTRUCTIONS + citations.REQUEST_INSTRUCTIONS + prompt
 
 
 def _build_prompt_v1(run_id, handoff, target):

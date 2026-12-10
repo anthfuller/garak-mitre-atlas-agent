@@ -6,8 +6,10 @@ THIRD_PARTY.md
 atlas_citations.py
 atlas_graph.py
 atlas_mcp.py
+atlas_outcomes.py
 campaigns.json
 coverage_batch.py
+docs/atlas-reply-examples.md
 docs/batch.md
 docs/changes-0.6.1.md
 docs/clean-windows.md
@@ -74,6 +76,7 @@ tests/integration_stub.py
 tests/test_atlas_citations.py
 tests/test_atlas_graph.py
 tests/test_atlas_mcp.py
+tests/test_atlas_outcomes.py
 tests/test_coverage_batch.py
 tests/test_handoff_access.py
 tests/test_handoff_prompt.py

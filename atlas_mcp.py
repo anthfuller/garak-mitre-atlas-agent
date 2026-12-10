@@ -418,6 +418,7 @@ def send_saved_run(folder, *, analyze, discovery_path=None, provider=None, model
     folder, raw, text, summary, hashes = load_run(folder, analyze)
     import atlas_graph as graph
     import atlas_citations as citations
+    import atlas_outcomes as outcomes
     citation_sources = citations.local_index(folder, analyze)
     target = graph.load_target(kumu_config) if include_graph else None
     prompt = graph.build_prompt(summary["garak_run_id"], text, target) if include_graph else text
@@ -515,11 +516,12 @@ def send_saved_run(folder, *, analyze, discovery_path=None, provider=None, model
         safe_result = clean(result, client.secrets)
         atomic_json(archive / "response.json", safe_result)
         record["credential_redaction_applied_to_response"] = safe_result != result
+        graph_text = ""
         if include_graph:
             record["status"], response_text, record["response_notes"], record["graph"] = graph.describe_response(
                 safe_result, summary["garak_run_id"], target)
             analysis = response_text
-            response_text += graph.render_graph(record["graph"])
+            graph_text = graph.render_graph(record["graph"])
         else:
             record["status"], response_text, record["response_notes"] = describe_result(safe_result, markdown=True)
             analysis = response_text
@@ -527,6 +529,8 @@ def send_saved_run(folder, *, analyze, discovery_path=None, provider=None, model
         record["evidence_citations"] = citations.check(analysis, text, citation_sources)
         record["evidence_citations"].update(candidate_mappings=citations.check_candidates(
             safe_result, summary["garak_run_id"], text, citation_sources))
+        record["outcome_review"] = outcomes.inspect(analysis, record["evidence_citations"]["candidate_mappings"])
+        response_text = outcomes.render(analysis, record["outcome_review"]) + graph_text
         references = citations.render(record["evidence_citations"], folder, hashes)
         (archive / "atlas_response.md").write_text(
             "# ATLAS analysis (UNREVIEWED)\n\nRun ID: " + summary["garak_run_id"]
@@ -567,6 +571,8 @@ def send_saved_run(folder, *, analyze, discovery_path=None, provider=None, model
         print(record["uncertainty"])
     if (archive / "atlas_response.md").is_file():
         print("Unreviewed ATLAS reply:", archive / "atlas_response.md")
+    if record.get("outcome_review", {}).get("claims"):
+        print("Outcome review: unsupported_outcome_claims_flagged; not a finding. Inspect the saved reply.")
     if record.get("graph"):
         print("Kumu status:", record["graph"]["status"])
         if record["graph"].get("error"):

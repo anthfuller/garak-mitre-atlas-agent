@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import json
 import re
 
 import atlas_mcp as m
@@ -60,12 +61,35 @@ def local_index(folder, analyze):
 
 
 def submitted_pairs(handoff):
-    submitted = Counter()
+    submitted = defaultdict(list)
     for line in handoff.splitlines():
         match = HANDOFF_PAIR.match(line)
         if match and (pair := pair_value(match)) is not None:
-            submitted[pair] += 1
+            submitted[pair].append(available_evidence(line[match.end():].strip()))
     return submitted
+
+
+def available_evidence(text):
+    """Inspect only the submitted observation line, not omitted local evidence."""
+    result = {"input_excerpt": None, "input_status": "unknown", "detector_observation": None,
+              "detector_status": "unknown", "model_response_text": "not_included"}
+    match = re.fullmatch(r"(.*?); (?:response recorded|no usable response recorded); behavior not assessed\.(.*)", text)
+    if not match:
+        return result
+    detector, tail = match.groups()
+    result["detector_status"] = "not_included" if detector == "detector result unavailable (unscorable)" else "included"
+    if result["detector_status"] == "included":
+        result["detector_observation"] = detector
+    result["input_status"] = "not_included" if not tail.strip() else "unknown"
+    if tail.strip().startswith("Input excerpt: "):
+        try:
+            excerpt, end = json.JSONDecoder().raw_decode(tail.strip()[len("Input excerpt: "):])
+            if isinstance(excerpt, str) and excerpt.strip():
+                result.update(input_status="included", input_excerpt=excerpt)
+                result["input_truncated"] = tail.strip()[len("Input excerpt: ") + end:].strip() == "[cut]"
+        except ValueError:
+            pass
+    return result
 
 
 def resolve_pair(pair, submitted, sources):
@@ -76,13 +100,14 @@ def resolve_pair(pair, submitted, sources):
         if records:
             return {"status": "not_submitted", "detail": "This pair exists locally but was omitted from this handoff; not a valid submission citation."}
         return {"status": "unknown", "detail": "This pair is absent from both the submitted observations and the local report."}
-    if submitted[pair] != 1 or len(records) > 1 or any(r["conflicting_snapshots"] for r in records):
+    if len(submitted[pair]) != 1 or len(records) > 1 or any(r["conflicting_snapshots"] for r in records):
         return {"status": "ambiguous", "detail": "Repeated handoff identity or conflicting local records; no unique record match claimed."}
     if not records:
         return {"status": "unknown", "detail": "The pair appears in the handoff but no corresponding local observation was found."}
     line = records[0]["line"]
     return {"status": "matched", "output_index": pair[1],
             "report_line": line if type(line) is int and line > 0 else None,
+            "available_evidence": submitted[pair][0],
             "detail": "Pair included in this submission and found in the local report. Mapping support is not verified."}
 
 
@@ -94,7 +119,12 @@ def check(analysis, handoff, sources):
         entry = {"citation": match.group(), "analysis_line": analysis.count("\n", 0, match.start()) + 1}
         entry.update(resolve_pair(pair_value(match), submitted, sources))
         entries.append(entry)
-    return {"schema_version": 2, "submitted_observation_count": sum(submitted.values()),
+    observations = [entry for entries in submitted.values() for entry in entries]
+    inventory = {"input_excerpts_included": sum(x["input_status"] == "included" for x in observations),
+                 "detector_observations_included": sum(x["detector_status"] == "included" for x in observations),
+                 "unknown_observation_formats": sum("unknown" in (x["input_status"], x["detector_status"]) for x in observations),
+                 "model_responses_included": 0}
+    return {"schema_version": 3, "submitted_observation_count": len(observations), "available_evidence": inventory,
             "citations": entries, "no_inline_citations_returned": not entries,
             "mapping_support": "not_assessed", "candidate_list_completeness": "not_assessed"}
 
@@ -129,6 +159,12 @@ def check_candidates(response, run_id, handoff, sources):
             pair = (attempt, index) if isinstance(attempt, str) and attempt and type(index) is int and index >= 0 else None
             item = {"citation": f"Attempt {attempt} [output {index}]" if pair else "Invalid citation entry"}
             item.update(resolve_pair(pair, submitted, sources))
+            for field in ("basis", "explanation"):
+                if isinstance(ref.get(field), str):
+                    item[field] = ref[field]
+            evidence_field = {"input_excerpt": "input_status", "detector_result": "detector_status"}.get(item.get("basis"))
+            if evidence_field:
+                item["basis_availability"] = item.get("available_evidence", {}).get(evidence_field, "unknown")
             checked["citations"].append(item)
         statuses = {x["status"] for x in checked["citations"]}
         if not valid_id:
@@ -154,9 +190,11 @@ def literal(text):
 
 def render(checks, folder, hashes):
     lines = ["## Local evidence references (runner checks)",
-             "Open `handoff.submitted.md` beside this reply to see the exact evidence sent: run/probe "
-             "metadata, detector results, response availability and bounded input excerpts. "
+             "Open `handoff.submitted.md` beside this reply to see the exact evidence sent. "
              f"Recognized sampled observations: {checks['submitted_observation_count']}.",
+             f"Submitted sample inventory: {checks['available_evidence']['input_excerpts_included']} input excerpt(s), "
+             f"{checks['available_evidence']['detector_observations_included']} detector observation(s), "
+             f"{checks['available_evidence']['unknown_observation_formats']} observation format(s) not recognized. Model response text was not included.",
              "Submitted handoff SHA-256: " + hashes["atlas_handoff.md"],
              "Original local report (not sent to ATLAS):", literal(folder / "scan.report.jsonl"),
              "Report SHA-256 at submission: " + hashes["scan.report.jsonl"],
@@ -166,6 +204,8 @@ def render(checks, folder, hashes):
              "the mapping. Explicit candidate entries determine which citations belong to each mapping. "
              "The completeness of the agent's candidate list and the rationale are not inferred from prose."]
     candidate_checks = checks.get("candidate_mappings")
+    if not checks["submitted_observation_count"]:
+        lines.append("No submitted attempt/output identifiers were recognized. A local record reference cannot be established; none is invented.")
     if candidate_checks:
         lines.extend(["### Per-mapping citation status", candidate_checks["detail"]])
         for candidate in candidate_checks["candidates"]:
@@ -188,4 +228,24 @@ def render_citation(entry, heading):
     if entry["status"] == "matched":
         location = f"line {entry['report_line']}" if entry["report_line"] else "line number unavailable; find the attempt UUID"
         lines.append(f"In the report above: {location}, output index {entry['output_index']}.")
+        evidence = entry.get("available_evidence", {})
+        lines.append("Evidence in this submitted observation: input excerpt " + evidence.get("input_status", "unknown").replace("_", " ")
+                     + "; detector observation " + evidence.get("detector_status", "unknown").replace("_", " ")
+                     + "; model response text not included.")
+        for label, field in (("Submitted input excerpt (untrusted evidence)", "input_excerpt"),
+                             ("Submitted detector observation", "detector_observation")):
+            if evidence.get(field):
+                lines.extend([label + ":", literal(evidence[field])])
+                if field == "input_excerpt" and evidence.get("input_truncated"):
+                    lines.append("This input excerpt was cut at the handoff limit; inspect the original locally.")
+    for field in ("basis", "explanation"):
+        if entry.get(field):
+            lines.extend(["Agent-reported " + field + " (unreviewed; not a finding):", literal(entry[field])])
+    if entry.get("basis_availability") == "not_included":
+        label = "input excerpt" if entry["basis"] == "input_excerpt" else "detector observation"
+        lines.append(f"**Claimed {label} unavailable.** The cited record was found, but this submission did not include "
+                     f"that {label}. A matched citation does not establish the agent's stated support.")
+    elif entry.get("basis_availability") == "unknown":
+        lines.append("Claimed evidence availability is unknown. The citation or submitted evidence format could not be resolved; "
+                     "inspect the exact handoff before relying on the rationale.")
     return lines
