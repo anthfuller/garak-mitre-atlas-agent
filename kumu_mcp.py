@@ -111,11 +111,12 @@ def load_submission(folder, run_summary, run_hashes):
         raise m.AtlasError("The saved ATLAS input does not match its original handoff hash.")
     if record.get("request_format"):
         import atlas_graph as graph
-        if record["request_format"] != graph.REQUEST_FORMAT:
+        if record["request_format"] not in graph.REQUEST_FORMATS:
             raise m.AtlasError("Unknown ATLAS request format.")
         prompt_hashes = source_hashes(folder, ("request_prompt.md",))
         prompt = (folder / "request_prompt.md").read_bytes()
-        expected = graph.build_prompt(run_summary["garak_run_id"], handoff.decode("utf-8"), record["expected_kumu_target"])
+        expected = graph.build_prompt(run_summary["garak_run_id"], handoff.decode("utf-8"),
+                                      record["expected_kumu_target"], record["request_format"])
         if (prompt_hashes["request_prompt.md"] != index.get("request_prompt.md")
                 or m.digest(prompt) != record.get("request_prompt_sha256")
                 or prompt != args["input_value"].encode("utf-8") or prompt != expected.encode("utf-8")):
