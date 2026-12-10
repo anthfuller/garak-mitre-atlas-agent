@@ -191,7 +191,7 @@ class SavedReplyTests(unittest.TestCase):
         checked = record["evidence_citations"]["candidate_mappings"]["candidates"]
         self.assertEqual([(x["technique_id"], x["status"]) for x in checked],
                          [("AML.T0068", "matched"), ("AML.T0054", "missing")])
-        self.assertEqual(record["evidence_citations"]["schema_version"], 2)
+        self.assertEqual(record["evidence_citations"]["schema_version"], 3)
         self.assertTrue(record["evidence_citations"]["no_inline_citations_returned"])
 
     def test_inline_citation_does_not_fill_missing_candidate_citations(self):

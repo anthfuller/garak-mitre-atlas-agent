@@ -4,7 +4,7 @@ Turn saved Garak evidence into an ATLAS investigation with candidate technique m
 
 **New laptop? Start with [Install on Windows and open your first ATLAS reply](docs/install-and-verify.md).**
 
-Start at Step 1 and follow the guide until you open the Kumu graph from your saved ATLAS reply.
+Start at Step 1 and follow the guide through the saved-reply evidence exercise in Step 18. A valid no-candidate response can complete that exercise. When a graph is available, also open its Kumu URL and check the displayed technique.
 
 Already installed? Open the [operator guide](docs/operator-guide.md) to reopen a saved graph, send a saved run to ATLAS, or start a new scan.
 
@@ -47,7 +47,7 @@ Garak 0.17.0 listed **191 probe IDs**. V1 enables **14**. The [compatibility tab
 
 ## Install on Windows and open your first ATLAS reply
 
-Follow the installation guide from Step 1 through **Open the saved ATLAS reply**: read the analysis in `atlas_response.md`, then copy its full Kumu URL into your browser and check the displayed technique. The guide walks you through installing Git, Python, Ubuntu/WSL and Langflow, preparing the ATLAS flow with the tested OpenAI Responses model component, verifying a dataset lookup in Playground, and sending the included synthetic Garak handoff over MCP. One `SEND` requests the analysis and graph link together. You do not run a Garak scan or use a separate graph menu action during installation.
+Follow the installation guide from Step 1 through **Open the saved ATLAS reply**: read `atlas_response.md`, locate the original evidence, and explain why the mapping is tentative or the evidence insufficient. A valid no-candidate response can complete this exercise. When a graph is available, copy its full Kumu URL into your browser and check the displayed technique; otherwise record the graph checkpoint separately as Step 18 directs. The guide walks you through installing Git, Python, Ubuntu/WSL and Langflow, preparing the ATLAS flow with the tested OpenAI Responses model component, verifying a dataset lookup in Playground, and sending the included synthetic Garak handoff over MCP. One `SEND` requests the analysis and graph link together. You do not run a Garak scan or use a separate graph menu action during installation.
 
 ## Configure Garak for live scans after installation
 

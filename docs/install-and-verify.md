@@ -2,7 +2,7 @@
 
 You'll install the tools, send the included sample Garak results to the MITRE ATLAS Agent, and open its reply.
 
-**Finish line:** open the saved analysis in Notepad, copy its full Kumu URL into your browser, and check the displayed technique. One `SEND` requests both analysis and a graph link; the analysis remains available if the graph fails. The [observed AML.T0068 example](inline-kumu-acceptance.md) reached this finish line. The Windows walkthrough was assisted; an independent guide-only installation remains unverified.
+**Finish line:** open the saved analysis in Notepad and complete the [Step 18 evidence exercise](#evidence-review-checkpoint): locate the original evidence, explain why a mapping is tentative or the evidence insufficient, and identify what you would inspect before reporting a finding. A valid no-candidate response can complete the exercise. When a graph is available, also open its Kumu URL in your browser and check the displayed technique. One `SEND` requests both analysis and a graph link; the analysis remains available if the graph fails. Record the graph checkpoint separately as Step 18 directs. The [observed AML.T0068 example](inline-kumu-acceptance.md) completed the graph check. The Windows walkthrough was assisted; an independent guide-only installation remains unverified.
 
 ## 1. Open Windows PowerShell
 
@@ -748,7 +748,7 @@ notepad.exe $atlasReply
 
 **If the path was blank or mistyped:** copy the folder path from the successful Step 17 **ATLAS archive:** line and rerun only this Step 18 block. If needed, find that submission under `%LOCALAPPDATA%\GarakPlaybook\examples\synthetic-atlas-run\atlas-submissions` in File Explorer and confirm it contains `atlas_response.md`. Use the submission that reported `response_received_unreviewed`. If the correct archive has no reply file, preserve it and inspect the error; do not repeat `SEND` merely to fix a path or reopen a reply.
 
-**You should see:** Notepad displaying the saved ATLAS analysis and a **View Kumu graph** section with the full URL.
+**You should see:** Notepad displaying the saved ATLAS analysis. If a graph was returned and checked, the **View Kumu graph** section contains its full URL. If the agent says **Insufficient evidence to propose a mapping**, keep that valid answer; no candidate or graph is required to justify it. Graph errors remain in the saved reply. Continue with the evidence-review checkpoint below even if there is no URL.
 
 **Where next:** your **Windows browser**.
 
@@ -757,17 +757,30 @@ notepad.exe $atlasReply
 
 [![Kumu displays the AML.T0068 technique description beside a graph centered on LLM Prompt Obfuscation.](images/kumu-atlas-aml-t0068.png)](images/kumu-atlas-aml-t0068.png)
 
-Expected view for the sample handoff. Kumu opens with AML.T0068 (LLM Prompt Obfuscation) selected. The surrounding nodes show related ATLAS records for investigation.
+Observed view from the assisted walkthrough: Kumu opened with AML.T0068 (LLM Prompt Obfuscation) selected. The surrounding nodes show related ATLAS records for investigation. This is an example, not a required mapping for the synthetic fixture.
 
 3. Compare the displayed technique ID with the reply's **Coverage checked** line and match its technique name to the analysis, regardless of punctuation. In the observed synthetic example, the graph opened to **AML.T0068 (LLM Prompt Obfuscation)**. If the analysis discusses several IDs, check those IDs in the view too; context nodes are not additional findings.
 
-**This is the core setup finish line:** the analysis and full URL are together in the saved reply, the runner's graph checks passed, and the matching technique is visible in Kumu. No new Garak scan or separate graph menu action is needed. A tentative mapping with insufficient evidence to confirm an attack is valid; do not turn it into a confirmed finding to complete the check. If the URL is missing, Kumu cannot open, or the IDs do not match, keep the reply and displayed error for review.
+**The graph checkpoint passes when:** the analysis and full URL are together in the saved reply, the runner's graph checks passed, and the matching technique is visible in Kumu. No new Garak scan or separate graph menu action is needed. If no mapping is proposed, record the graph checkpoint as not exercised. Do not manufacture a mapping or repeat `SEND` to obtain one. If a graph was requested but its URL is missing, Kumu cannot open, or the IDs do not match, keep the reply and displayed error for review.
 
 The saved reply may still say **Browser rendering remains unverified**. That records what the runner can check automatically; it cannot see your browser. Record your successful visual check separately and keep the original archive unchanged.
 
 The archive is inside `%LOCALAPPDATA%\GarakPlaybook\examples\synthetic-atlas-run\atlas-submissions`. It contains the original handoff, full request, original returned response, readable reply, submission record and checksums. Keep it private. The reply is **unreviewed analysis**, mappings are **candidates**, and detector flags are **screening results**. ATLAS cannot assess model responses that were not included in the handoff.
 
 Record your commit ID from step 3, both final statuses, the reply path and the browser result. If you needed an instruction from chat or another laptop, record the step number and missing instruction as a documentation gap. Do not rerun the fourteen-probe campaign for this installation check.
+
+### Evidence-review checkpoint
+
+**Where:** Notepad and Windows File Explorer. This review uses the saved files; it needs no new scan or submission.
+
+1. In `atlas_response.md`, read the evidence-limit statement and **Local evidence references**. Check each candidate's citation status. A matched citation means the referenced observation was sent and exists locally; it does not establish that the mapping is justified. If an **Unsupported outcome claims** warning appears, inspect its quoted statement as unreviewed agent text, not a finding. Absence of that warning is not an outcome assessment.
+2. Open `handoff.submitted.md` in the same archive to see exactly what ATLAS received. The supplied sample includes the excerpt `SYNTHETIC input for parser demonstration`. That excerpt itself does not show obfuscation. A probe name may suggest investigation, but **Insufficient evidence to propose a mapping** is valid.
+3. Copy the **Original local report** path from the reply into File Explorer's address bar and open the file in Notepad. Use **Ctrl+F** to find the cited attempt ID; compare its output index and the listed line number when available. The synthetic fixture's attempt ID is `synthetic-attempt`. If there is no candidate, locate that record to review the sample anyway. If the reply reports missing or unknown identifiers, do not invent a match. The native report and full model response stay local.
+4. Explain what the agent saw, why any mapping is only a candidate, and what you must inspect before reporting a finding: the original input and task context, actual model response, and detector result. A detector flag or graph link alone does not establish attack success. The handoff did not include model response text, so attack success remains unassessed in the saved analysis.
+
+**Evidence-review finish line:** you can locate the original sample and explain those evidence limits. A valid no-candidate answer completes this exercise too; explain why the evidence is insufficient rather than inventing a technique.
+
+**Independent walkthrough status: unverified.** A tester who did not build the runner must follow this guide on a clean Windows machine or VM using the included synthetic example, without coaching through blockers. Record each blocker's step, expected result, actual result and whether help was needed. Correct the guide at that step and retry. Record a guide-only install as passed only after the tester finishes without assistance and can find the original evidence, explain candidate status, and identify the evidence needed before reporting a finding. Record the graph checkpoint separately if insufficient evidence leaves it unexercised. The assisted walkthrough and offline mocked tests do not establish this independent pass.
 
 ---
 
