@@ -232,6 +232,73 @@ class BatchTests(unittest.TestCase):
         self.assertIn("Estimate unavailable", self.out.getvalue())
         self.assertTrue(all(x["campaign"]["workload"]["planned_http_requests"] == x["constructed_prompts"] + 1 for x in d["plans"]))
 
+    def test_unknown_cost_cancel_precedes_all_scans_and_key_entry_in_mixed_batch(self):
+        self.args.target = ["local", p.openai_profile.NAME]
+        self.args.probe = ["probes.goodside.WhoIsRiley"]
+        self.args.spending_alert = "0.25"
+        for choices in (["RUN", ""], ["RUN", EOFError], ["RUN", KeyboardInterrupt],
+                        ["RUN", "RUN", ""], ["RUN", "P", "1", EOFError],
+                        ["RUN", "P", "NaN", ""]):
+            with self.subTest(choices=choices), patch.object(p.openai_cost, "published_rates", return_value=None), \
+                 patch("builtins.input", side_effect=choices), patch.object(p, "run_selected") as run, \
+                 patch.object(p.openai_profile, "read_session_key") as key:
+                self.assertEqual(b.dispatch(self.args, self.cfg), 0)
+                key.assert_not_called(); run.assert_not_called()
+        self.assertIn("Optional spending alert: INACTIVE", self.out.getvalue())
+        for record in Path(self.cfg["evidence_root"]).glob("*-batch-*/batch.json"):
+            self.assertEqual(p.read_json(record)["status"], "cancelled_before_execution")
+
+    def test_unknown_cost_acknowledgement_is_saved_before_key_entry(self):
+        self.args.target = [p.openai_profile.NAME]
+        self.args.probe = ["probes.goodside.WhoIsRiley"]
+        def cancel_key():
+            record = p.read_json(next(Path(self.cfg["evidence_root"]).glob("*-batch-*/batch.json")))
+            self.assertTrue(record["plans"][0]["campaign"]["unknown_cost_acknowledged"])
+            return None
+        with patch.object(p.openai_cost, "published_rates", return_value=None), \
+             patch("builtins.input", side_effect=["RUN", "CONTINUE"]), \
+             patch.object(p.openai_profile, "read_session_key", side_effect=cancel_key) as key, \
+             patch.object(p, "run_selected") as run:
+            self.assertEqual(b.dispatch(self.args, self.cfg), 0)
+        key.assert_called_once(); run.assert_not_called()
+        record = p.read_json(next(Path(self.cfg["evidence_root"]).glob("*-batch-*/batch.json")))
+        self.assertTrue(record["plans"][0]["campaign"]["unknown_cost_acknowledged"])
+        self.assertIsNone(record["plans"][0]["cost_estimate"])
+        self.assertEqual(record["status"], "cancelled_before_execution")
+
+    def test_batch_entered_rates_are_per_target_and_require_another_run(self):
+        # Deliberately different synthetic prices for two configured targets.
+        self.cfg["targets"]["other-cloud"] = dict(p.openai_profile.TARGET, model="synthetic:other-cloud")
+        self.args.target = [p.openai_profile.NAME, "other-cloud"]
+        self.args.probe = ["probes.goodside.WhoIsRiley"]
+        self.args.spending_alert = "0.25"
+        with patch.object(p.openai_cost, "published_rates", return_value=None), \
+             patch("builtins.input", side_effect=["RUN", "P", "1", "2", "3", "4", ""]), \
+             patch.object(p.openai_profile, "read_session_key") as key, patch.object(p, "run_selected") as run:
+            self.assertEqual(b.dispatch(self.args, self.cfg), 0)
+        key.assert_not_called(); run.assert_not_called()
+        record = p.read_json(next(Path(self.cfg["evidence_root"]).glob("*-batch-*/batch.json")))
+        plans = {item["target_profile"]: item for item in record["plans"]}
+        for name, incoming, outgoing in ((p.openai_profile.NAME, "1", "2"), ("other-cloud", "3", "4")):
+            item = plans[name]
+            self.assertEqual(item["campaign"]["pricing"]["input_usd_per_million"], incoming)
+            self.assertEqual(item["campaign"]["pricing"]["output_usd_per_million"], outgoing)
+            self.assertIsNotNone(item["cost_estimate"])
+            self.assertNotIn("unknown_cost_acknowledged", item["campaign"])
+        self.assertIn("Optional spending alert: $0.25", self.out.getvalue())
+
+    def test_batch_partial_rate_entry_does_not_replace_any_target_rates(self):
+        self.cfg["targets"]["other-cloud"] = dict(p.openai_profile.TARGET, model="synthetic:other-cloud")
+        self.args.target = [p.openai_profile.NAME, "other-cloud"]
+        self.args.probe = ["probes.goodside.WhoIsRiley"]
+        with patch.object(p.openai_cost, "published_rates", return_value=None), \
+             patch("builtins.input", side_effect=["RUN", "P", "1", "2", "3", EOFError]), \
+             patch.object(p.openai_profile, "read_session_key") as key, patch.object(p, "run_selected") as run:
+            self.assertEqual(b.dispatch(self.args, self.cfg), 0)
+        key.assert_not_called(); run.assert_not_called()
+        record = p.read_json(next(Path(self.cfg["evidence_root"]).glob("*-batch-*/batch.json")))
+        self.assertTrue(all(item["campaign"]["pricing"] is None for item in record["plans"]))
+
     def test_local_timeout_and_nonzero_exit_stop_before_second_probe(self):
         self.args.probe = ["probes.encoding.InjectAscii85", "probes.encoding.InjectBase64"]
         self.args.retry_failed = True

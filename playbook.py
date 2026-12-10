@@ -840,6 +840,18 @@ def execute(cfg, target_name, campaign_name, yes=False, *, allow_back=False):
                 except ValueError as exc:
                     print(str(exc) + " No scan started.")
                 continue
+            if cloud and confirmation == "RUN" and openai_cost.estimate(preview["campaign"]) is None:
+                decision = review_unknown_cloud_cost()
+                if decision == "p":
+                    try:
+                        edit_cloud_controls(preview["campaign"], "p", preview["target"]["model"])
+                    except ValueError as exc:
+                        print(str(exc) + " No scan started.")
+                    continue  # Review the updated plan before another RUN.
+                if decision == "CONTINUE":
+                    preview["campaign"]["unknown_cost_acknowledged"] = True
+                else:
+                    confirmation = ""
         except (EOFError, KeyboardInterrupt):
             confirmation = ""
         if allow_back and confirmation.casefold() == "b":
@@ -1017,6 +1029,21 @@ def estimate_cloud_workload(cfg, campaign):
         return None
 
 
+def review_unknown_cloud_cost():
+    """Resolve an unavailable estimate before key entry or scanner launch."""
+    print("Cost estimate unavailable. The provider will still bill for usage. No current prices are fetched automatically.")
+    while True:
+        try:
+            choice = input("P: Enter current rates | CONTINUE: Continue with unknown cost | Enter: Cancel: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return ""
+        if choice.lower() == "p":
+            return "p"
+        if choice in ("CONTINUE", ""):
+            return choice
+        print("Choose P, type uppercase CONTINUE to accept unknown cost, or press Enter to cancel. No scan started.")
+
+
 def edit_cloud_controls(campaign, action, model):
     if action == "r":
         value = input("Request cap (positive whole number; 0 removes; Enter keeps): ").strip()
@@ -1049,11 +1076,14 @@ def show_cloud_cost(campaign, target):
             print(f"Rates checked: {rates['verified_on']}; valid through: {rates['valid_through']} (no live price lookup).")
         print("Inputs estimated from UTF-8 JSON bytes plus 64 units/request, not measured tokens. Actual billing can differ; this is not a dollar cap.")
     else:
-        print("Estimated total cost: Estimate unavailable. P enters optional rates; RUN is still allowed.")
+        print("Estimated total cost: Estimate unavailable. RUN requires a choice: enter current rates, continue with unknown cost, or cancel.")
     alert = campaign.get("spending_alert_usd")
-    print(f"Optional spending alert: {'$' + alert if alert else 'OFF'}; credit balance is independent of all runner controls.")
-    if alert and not campaign.get("pricing"):
-        print("Alert cannot be evaluated without rates; it remains inactive unless you supply rates before RUN.")
+    if not campaign.get("pricing"):
+        print("Optional spending alert: INACTIVE (no valid or supplied rates)." +
+              (f" Configured threshold: ${alert}; it cannot be evaluated." if alert else ""))
+    else:
+        print(f"Optional spending alert: {'$' + alert if alert else 'OFF'}; this is not a hard dollar cap.")
+    print("Account credit balance is independent of all runner controls.")
 
 
 def show_probe_plan(preview):

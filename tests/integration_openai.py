@@ -44,8 +44,9 @@ def main(case):
         campaign["max_completion_tokens"] = 777
         campaign["input_estimate"] = p.estimate_cloud_workload(cfg, campaign)
         assert campaign["input_estimate"] is not None
-        campaign["pricing"] = openai_cost.published_rates("gpt-5.6-sol")
-        assert campaign["pricing"] is not None
+        # Synthetic arithmetic inputs for mocked responses, not market prices.
+        campaign["pricing"] = {"model": "gpt-5.6-sol", "input_usd_per_million": "1",
+                               "output_usd_per_million": "2", "source": "SYNTHETIC offline test rates"}
         choices = []
         if case.startswith("cap_"):
             campaign["workload"]["http_request_limit"] = 1

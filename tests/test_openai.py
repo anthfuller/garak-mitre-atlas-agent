@@ -1,6 +1,6 @@
 """Offline control-flow, credential and cost tests; no model or paid API."""
 import copy
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import getpass
 import io
@@ -135,7 +135,8 @@ class OpenAITests(unittest.TestCase):
         with patch("sys.stdout", new=io.StringIO()) as out:
             p.show_cloud_cost(self.campaign, profile.TARGET)
         self.assertIn("Estimate unavailable", out.getvalue())
-        self.assertIn("RUN is still allowed", out.getvalue())
+        self.assertIn("RUN requires a choice", out.getvalue())
+        self.assertIn("continue with unknown cost, or cancel", out.getvalue())
 
     def test_running_cost_counts_compatibility_retries_and_missing_usage(self):
         tracker = cost.Tracker(self.root, self.campaign)
@@ -180,7 +181,10 @@ class OpenAITests(unittest.TestCase):
 
     def test_review_changes_limit_and_cancels_without_scan(self):
         choices = ["L", "900", "L", "bad", "R", "5", "R", "0", "A", "0.25", ""]
+        # This preview test uses the fixture within its validity window;
+        # expiry behavior is checked independently below.
         with patch.object(p, "estimate_cloud_workload", return_value=self.campaign["input_estimate"]), \
+             patch.object(cost, "published_rates", return_value=self.campaign["pricing"]), \
              patch("builtins.input", side_effect=choices), patch("sys.stdin.isatty", return_value=True), \
              patch("sys.stdout", new=io.StringIO()) as out, patch.object(p.subprocess, "Popen") as launch:
             self.assertEqual(p.execute(self.cfg, profile.NAME, self.campaign, allow_back=True), 0)
@@ -191,6 +195,85 @@ class OpenAITests(unittest.TestCase):
         self.assertIn("Optional spending alert: $0.25", text)
         launch.assert_not_called()
         self.assertFalse(Path(self.cfg["evidence_root"]).exists())
+
+    def test_published_pricing_validity_boundaries_do_not_depend_on_today(self):
+        record = p.read_json(p.ROOT / "openai-pricing.json")
+        first, last = map(date.fromisoformat, (record["verified_on"], record["valid_through"]))
+        for day, available in ((first - timedelta(days=1), False), (first, True),
+                               (last, True), (last + timedelta(days=1), False)):
+            with self.subTest(day=day), patch.object(cost, "date", wraps=date) as clock:
+                clock.today.return_value = day
+                self.assertEqual(cost.published_rates(record["model"]) is not None, available)
+
+    def cost_review(self, choices, *, rates=None, missing_input=False, alert="0.25"):
+        campaign = copy.deepcopy(self.campaign)
+        campaign["spending_alert_usd"] = alert
+        with patch.object(p, "estimate_cloud_workload", return_value=None if missing_input else campaign["input_estimate"]), \
+             patch.object(cost, "published_rates", return_value=rates), \
+             patch("builtins.input", side_effect=choices), patch("sys.stdin.isatty", return_value=True), \
+             patch("sys.stdout", new=io.StringIO()) as out, \
+             patch.object(p, "run_selected", return_value={"exit_code": 0}) as run:
+            self.assertEqual(p.execute(self.cfg, profile.NAME, campaign), 0)
+        return out.getvalue(), run
+
+    def test_missing_rates_requires_explicit_unknown_cost_acceptance(self):
+        text, run = self.cost_review(["RUN", "CONTINUE"])
+        run.assert_called_once()
+        campaign = run.call_args.args[2]
+        self.assertTrue(campaign["unknown_cost_acknowledged"])
+        self.assertIsNone(campaign["pricing"])
+        self.assertEqual(campaign["spending_alert_usd"], "0.25")
+        self.assertIn("The provider will still bill", text)
+        self.assertIn("Optional spending alert: INACTIVE", text)
+        self.assertNotIn("Estimated total cost before RUN:", text)
+
+    def test_unknown_cost_cancel_interrupt_and_invalid_choice_never_start_scan(self):
+        for choices in (["RUN", ""], ["RUN", EOFError], ["RUN", KeyboardInterrupt],
+                        ["RUN", "RUN", "continue", ""]):
+            with self.subTest(choices=choices):
+                text, run = self.cost_review(choices)
+                run.assert_not_called()
+                self.assertIn("No scan started.", text)
+                self.assertFalse(Path(self.cfg["evidence_root"]).exists())
+
+    def test_entered_sample_rates_recompute_preview_and_require_new_run(self):
+        # Isolated synthetic arithmetic inputs, never published market prices.
+        text, run = self.cost_review(["RUN", "P", "1", "2", "RUN"])
+        campaign = run.call_args.args[2]
+        self.assertEqual(campaign["pricing"]["input_usd_per_million"], "1")
+        self.assertEqual(campaign["pricing"]["output_usd_per_million"], "2")
+        self.assertIn("Operator-supplied", campaign["pricing"]["source"])
+        self.assertNotIn("unknown_cost_acknowledged", campaign)
+        expected = cost.estimate(campaign)["estimated_usd"]
+        self.assertIn("Estimated total cost before RUN: $" + expected, text)
+        self.assertIn("Optional spending alert: $0.25", text)
+        run.assert_called_once()
+        _, run = self.cost_review(["RUN", "P", "1", "2", ""])
+        run.assert_not_called()
+
+    def test_invalid_or_interrupted_rate_entry_never_starts_scan(self):
+        for choices in (["RUN", "P", "bad", ""], ["RUN", "P", "1", "NaN", ""],
+                        ["RUN", "P", "1", EOFError], ["RUN", "P", KeyboardInterrupt]):
+            with self.subTest(choices=choices):
+                _, run = self.cost_review(choices)
+                run.assert_not_called()
+
+    def test_valid_rates_do_not_add_unknown_cost_prompt(self):
+        text, run = self.cost_review(["RUN"], rates=self.campaign["pricing"])
+        run.assert_called_once()
+        self.assertNotIn("unknown_cost_acknowledged", run.call_args.args[2])
+        self.assertNotIn("The provider will still bill", text)
+
+    def test_missing_input_estimate_does_not_disable_alert_when_rates_exist(self):
+        text, run = self.cost_review(["RUN", "CONTINUE"], rates=self.campaign["pricing"], missing_input=True)
+        run.assert_called_once()
+        self.assertIn("Optional spending alert: $0.25", text)
+        self.assertNotIn("Optional spending alert: INACTIVE", text)
+
+    def test_missing_rates_without_configured_alert_are_still_explicit(self):
+        text, run = self.cost_review(["RUN", ""], alert=None)
+        run.assert_not_called()
+        self.assertIn("Optional spending alert: INACTIVE", text)
 
     def test_cloud_menu_run_uses_selected_settings_and_existing_handoff(self):
         folders = []
@@ -214,6 +297,7 @@ class OpenAITests(unittest.TestCase):
             return child
         with patch.object(p, "installed_inventory", return_value=self.inventory), \
              patch.object(p, "estimate_cloud_workload", return_value=self.campaign["input_estimate"]), \
+             patch.object(cost, "published_rates", return_value=self.campaign["pricing"]), \
              patch("builtins.input", side_effect=["2", "2", "s", "WhoIsRiley", "1", "L", "900", "RUN", "3"]), \
              patch("sys.stdin.isatty", return_value=True), patch("sys.stdout", new=io.StringIO()), \
              patch.object(p, "preflight", return_value={"status": "passed", "model_access": "unverified"}), \

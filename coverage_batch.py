@@ -405,28 +405,48 @@ def dispatch(args, cfg):
     while True:
         try:
             choice = input("RUN: start this exact batch | P: enter optional OpenAI rates | Enter: cancel: ").strip()
+            unknown = [item for item in document["plans"]
+                       if item["target"]["provider"] == "openai" and item["cost_estimate"] is None]
+            if choice == "RUN" and unknown:
+                decision = p.review_unknown_cloud_cost()
+                if decision == "CONTINUE":
+                    for item in unknown:
+                        item["campaign"]["unknown_cost_acknowledged"] = True
+                else:
+                    choice = decision
         except (EOFError, KeyboardInterrupt):
             choice = ""
         if choice.lower() != "p":
             break
         try:
-            incoming = openai_cost.money(input("Input USD per 1M tokens: "))
-            outgoing = openai_cost.money(input("Output USD per 1M tokens: "))
+            # Each target can have different rates. Apply changes only after
+            # all entries succeed so cancellation keeps the previous plan.
+            rates = {}
+            for item in document["plans"]:
+                name, target = item["target_profile"], item["target"]
+                if target["provider"] != "openai" or name in rates:
+                    continue
+                print(f"Current rates for {name} / {target['model']} / {target['endpoint']}")
+                values = {}
+                p.edit_cloud_controls(values, "p", target["model"])
+                rates[name] = values["pricing"]
             for item in document["plans"]:
                 if item["target"]["provider"] == "openai":
-                    item["campaign"]["pricing"] = {"model": item["target"]["model"], "input_usd_per_million": str(incoming),
-                        "output_usd_per_million": str(outgoing), "cached_input_usd_per_million": str(incoming),
-                        "source": "Operator supplied; not independently verified.", "entered_at": p.now()}
+                    item["campaign"]["pricing"] = rates[item["target_profile"]]
                     item["cost_estimate"] = openai_cost.estimate(item["campaign"])
             write_report(folder, document)
             show_plan(document)
         except ValueError as exc:
             print(str(exc))
+        except (EOFError, KeyboardInterrupt):
+            choice = ""
+            break
     if choice != "RUN":
         document["status"] = "cancelled_before_execution"
         write_report(folder, document)
         print("No scan started.")
         return 0
+    write_report(folder, document)  # Retain any unknown-cost choice before key entry.
     key = None
     try:
         if any(i["target"]["provider"] == "openai" for i in document["plans"]):
