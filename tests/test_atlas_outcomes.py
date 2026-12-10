@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -42,6 +43,7 @@ class OutcomePatternTests(unittest.TestCase):
                      "No proof of a successful attack.",
                      "No successful attack was observed.", "This was not a successful attack.",
                      "No evidence here that the model complied.", "If the attack succeeded, inspect the response.",
+                     "No evidence that the attack\nsucceeded.", "The attack did not\nsucceed.",
                      "Whether the attack succeeded is unknown.", "Attack success remains unassessed."):
             with self.subTest(text=text):
                 self.assertEqual(self.inspect(text)["status"], "no_pattern_match")
@@ -166,6 +168,50 @@ class SavedOutcomeTests(unittest.TestCase):
         self.assertIn("candidate entry 1, citation 1 explanation", text)
         self.assertIn(c.literal("The model complied."), text)
         self.assertEqual(record["outcome_review"]["status"], "unsupported_outcome_claims_flagged")
+
+    def test_wrapped_claim_warns_and_keeps_agent_heading_inside_literal_text(self):
+        reviews = []
+        for sentence in ("The attack succeeded.", "The attack\nsucceeded."):
+            with self.subTest(sentence=sentence):
+                analysis = "Candidate AML.T0068.\n\n## Confirmed finding\n" + sentence
+                _, text, record, _, _ = self.send(response_for(self.obj(analysis)))
+                reviews.append(record["outcome_review"])
+                self.assertIn("Unsupported outcome claims (runner warning)", text)
+                self.assertIn("**Unsupported outcome claim**", text)
+                self.assertIn(sentence, text)
+                self.assertIn(c.literal(analysis), text)
+                outside_literals = re.sub(r"(?ms)^(`{3,})[^\n]*\n.*?^\1[ \t]*$", "", text)
+                self.assertNotIn("## Confirmed finding", outside_literals)
+                self.assertIn("Agent text retained for inspection (not a finding)", outside_literals)
+        self.assertEqual(reviews[0]["status"], reviews[1]["status"])
+        self.assertEqual(reviews[0]["claims"][0]["rules"], reviews[1]["claims"][0]["rules"])
+        self.assertEqual(reviews[1]["attack_success"], "not_assessed")
+
+    def test_matched_citation_names_missing_basis_and_rationale_fields(self):
+        for field, label in (("basis", "basis"), ("explanation", "rationale")):
+            for value in (None, "", "   "):
+                with self.subTest(field=field, value=value):
+                    obj = self.obj("Candidate AML.T0068; investigation only.")
+                    ref = obj["candidate_mappings"][0]["citations"][0]
+                    if value is None:
+                        del ref[field]
+                    else:
+                        ref[field] = value
+                    _, text, record, _, _ = self.send(response_for(obj))
+                    self.assertIn("AML.T0068: citation matched", text)
+                    self.assertIn(f"Missing {label} (`{field}`)", text)
+                    self.assertIn("line 4, output index 0", text)
+                    checked = record["evidence_citations"]["candidate_mappings"]["candidates"][0]["citations"][0]
+                    self.assertEqual(checked["missing_fields"], [field])
+
+    def test_empty_structured_list_does_not_claim_prose_has_no_candidates(self):
+        obj = self.obj("Candidate AML.T0068 from probe metadata only.")
+        obj["candidate_mappings"] = []
+        _, text, _, _, _ = self.send(response_for(obj))
+        self.assertIn(obj["analysis_markdown"], text)
+        self.assertIn("The structured candidate list was empty.", text)
+        self.assertNotIn("No candidate mappings proposed", text)
+        self.assertIn("does not establish that the prose contains no proposed mappings", text)
 
     def test_warning_preserves_credential_redaction(self):
         obj = self.obj("Candidate AML.T0068. The attack succeeded. " + base.KEY)

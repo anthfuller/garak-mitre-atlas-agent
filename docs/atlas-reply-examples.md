@@ -112,6 +112,46 @@ The input excerpt demonstrates an obfuscated instruction.
 **Claimed input excerpt unavailable.** The cited record was found, but this submission did not include that input excerpt. A matched citation does not establish the agent's stated support.
 ````
 
+## Wrapped success assertion under an agent heading
+
+This saved excerpt was generated through the archive writer with an actual newline between “attack” and “succeeded.” The warning also encloses the agent's `## Confirmed finding` heading in literal text. The complete analysis remains quoted below it; the raw response is preserved and checked by the saved-reply regression.
+
+````markdown
+# ATLAS analysis (UNREVIEWED)
+
+Run ID: synthetic-example
+
+Proposed mappings are candidates pending analyst review and official-source verification.
+
+The handoff did not include model response text. Attack success remains unassessed.
+
+## Unsupported outcome claims (runner warning)
+
+The following outcome language is unsupported by this handoff: model response text was not sent. These are agent statements for inspection, not findings. Attack success remains unassessed. A detector flag, matching citation or Kumu link does not establish success.
+
+**Unsupported outcome claim** (analysis_markdown, line 3):
+
+```text
+## Confirmed finding
+The attack
+succeeded.
+```
+
+Bounded English-language patterns only; not a complete semantic review. No match does not establish a safe or correct answer.
+
+## Agent text retained for inspection (not a finding)
+
+Original returned content remains in `response.json` with the existing credential redaction.
+
+```text
+Candidate AML.T0068.
+
+## Confirmed finding
+The attack
+succeeded.
+```
+````
+
 ## Interpretation and limits
 
 A matched citation locates an observation; it does not validate the rationale. The local-reference section also retains the original report path and its submission-time hash, omitted from these excerpts. The absent-excerpt case retains the agent rationale but explicitly says its declared basis was not supplied.

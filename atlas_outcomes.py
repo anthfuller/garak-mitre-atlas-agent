@@ -37,6 +37,22 @@ NEGATED_PREFIX = re.compile(
 UNASSESSED_SUFFIX = re.compile(r"^\s*[\"']?\s*(?:is|was|remains)\s+(?:unknown|unverified|unassessed|not established)\b", re.I)
 
 
+def paragraphs(text):
+    """Keep soft-wrapped sentences together and retain their original text."""
+    lines, start = [], 1
+    for number, line in enumerate(text.splitlines(keepends=True), 1):
+        if not line.strip():
+            if lines:
+                yield start, "".join(lines).rstrip("\r\n")
+                lines = []
+        else:
+            if not lines:
+                start = number
+            lines.append(line)
+    if lines:
+        yield start, "".join(lines).rstrip("\r\n")
+
+
 def inspect(analysis, candidate_checks):
     texts = [("analysis_markdown", analysis)]
     for candidate in candidate_checks.get("candidates", []):
@@ -45,9 +61,9 @@ def inspect(analysis, candidate_checks):
                 texts.append((f"candidate entry {candidate['entry_number']}, citation {number} explanation", ref["explanation"]))
     claims = []
     for location, text in texts:
-        for line_number, original in enumerate(text.splitlines(), 1):
+        for line_number, original in paragraphs(text):
             # Ignore Markdown emphasis for matching, but preserve the original
-            # line verbatim (subject to existing credential redaction) in output.
+            # paragraph (including line breaks) in the saved warning.
             plain = re.sub(r"[*`~]", "", original).replace("_", " ")
             hits = []
             for clause in re.split(r"(?<=[.!?;])\s+|\b(?:but|however|nevertheless)\b", plain, flags=re.I):

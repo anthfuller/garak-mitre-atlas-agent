@@ -142,7 +142,8 @@ def check_candidates(response, run_id, handoff, sources):
         return result
     if not candidates:
         return {"status": "no_candidates", "candidates": [],
-                "detail": "No candidate mappings proposed (explicit empty list). Insufficient evidence is a valid outcome; no mapping citation is required."}
+                "detail": "The structured candidate list was empty. This does not establish that the prose contains no proposed mappings. "
+                          "Per-mapping citations cannot be checked from an empty list. Insufficient evidence is a valid outcome when no mapping is proposed."}
     submitted = submitted_pairs(handoff)
     counts = Counter(x.get("technique_id") for x in candidates
                      if isinstance(x, dict) and isinstance(x.get("technique_id"), str))
@@ -162,6 +163,7 @@ def check_candidates(response, run_id, handoff, sources):
             for field in ("basis", "explanation"):
                 if isinstance(ref.get(field), str):
                     item[field] = ref[field]
+            item["missing_fields"] = [field for field in ("basis", "explanation") if not item.get(field, "").strip()]
             evidence_field = {"input_excerpt": "input_status", "detector_result": "detector_status"}.get(item.get("basis"))
             if evidence_field:
                 item["basis_availability"] = item.get("available_evidence", {}).get(evidence_field, "unknown")
@@ -239,8 +241,12 @@ def render_citation(entry, heading):
                 if field == "input_excerpt" and evidence.get("input_truncated"):
                     lines.append("This input excerpt was cut at the handoff limit; inspect the original locally.")
     for field in ("basis", "explanation"):
-        if entry.get(field):
+        if entry.get(field, "").strip():
             lines.extend(["Agent-reported " + field + " (unreviewed; not a finding):", literal(entry[field])])
+    for field in entry.get("missing_fields", []):
+        label = "basis" if field == "basis" else "rationale"
+        lines.append(f"**Missing {label} (`{field}`):** no nonempty text was supplied for this citation. "
+                     "Record identity and explanation of support are separate checks.")
     if entry.get("basis_availability") == "not_included":
         label = "input excerpt" if entry["basis"] == "input_excerpt" else "detector observation"
         lines.append(f"**Claimed {label} unavailable.** The cited record was found, but this submission did not include "

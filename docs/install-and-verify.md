@@ -2,7 +2,7 @@
 
 You'll install the tools, send the included sample Garak results to the MITRE ATLAS Agent, and open its reply.
 
-**Finish line:** open the saved analysis in Notepad, copy its full Kumu URL into your browser, and check the displayed technique. One `SEND` requests both analysis and a graph link; the analysis remains available if the graph fails. The [observed AML.T0068 example](inline-kumu-acceptance.md) reached this finish line. The Windows walkthrough was assisted; an independent guide-only installation remains unverified.
+**Finish line:** open the saved analysis in Notepad and complete the [Step 18 evidence exercise](#evidence-review-checkpoint): locate the original evidence, explain why a mapping is tentative or the evidence insufficient, and identify what you would inspect before reporting a finding. A valid no-candidate response can complete the exercise. When a graph is available, also open its Kumu URL in your browser and check the displayed technique. One `SEND` requests both analysis and a graph link; the analysis remains available if the graph fails. Record the graph checkpoint separately as Step 18 directs. The [observed AML.T0068 example](inline-kumu-acceptance.md) completed the graph check. The Windows walkthrough was assisted; an independent guide-only installation remains unverified.
 
 ## 1. Open Windows PowerShell
 
