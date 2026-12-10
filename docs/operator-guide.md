@@ -163,8 +163,9 @@ Read the target/model, endpoint, probe, detector, output budget and evidence loc
 1. Under **Target/model profile**, type the displayed **number** for the target you just planned and press Enter. Target numbers depend on your configuration.
 2. Type **`1`** for **Existing campaigns**, then select the displayed number for **`base64-32`**. This keeps the scan matched to the plan above. Other probes are available through the [probe browser](#probe-browser-and-scan-controls).
 3. Read the final plan again. For OpenAI, check the completion budget and estimated cost; **Estimate unavailable** does not mean free. Type uppercase **`RUN`** and press Enter only when ready. Press Enter without `RUN` to cancel.
-4. For OpenAI, enter your **OpenAI scan API key** at the hidden prompt. `RUN` authorizes a paid model-access check followed by the selected probe. This key is different from the Langflow key used in route 2. Local Ollama scans do not use an OpenAI key.
-5. Wait for **Execution status** and **Evidence folder**. At the result menu, type **`3`** and press Enter to return to PowerShell and read the evidence first.
+4. If the OpenAI estimate is unavailable, `RUN` pauses before the key prompt. Choose **`P`** to enter your provider's current input/output rates in USD per million tokens, type uppercase **`CONTINUE`** to accept unknown cost, or press Enter to cancel. Entering rates returns to the plan; review it and type `RUN` again. Missing rates make the spending alert **INACTIVE**, even if you configured a threshold. No current prices are fetched automatically. Supplied rates are labeled operator-supplied; estimates and alerts are not hard dollar caps.
+5. For OpenAI, enter your **OpenAI scan API key** at the hidden prompt. `RUN`, plus `CONTINUE` when accepting unknown cost, authorizes a paid model-access check followed by the selected probe. This key is different from the Langflow key used in route 2. Local Ollama scans do not use an OpenAI key.
+6. Wait for **Execution status** and **Evidence folder**. At the result menu, type **`3`** and press Enter to return to PowerShell and read the evidence first.
 
 ### Read the scan result
 

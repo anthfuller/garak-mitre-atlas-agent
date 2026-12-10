@@ -64,10 +64,12 @@ def main(fail=False, legacy=False):
             result[1] = str(script)
             return result
         with patch.object(p, "command", side_effect=command), patch.object(p.sys.stdin, "isatty", return_value=True), \
-             patch("builtins.input", return_value="RUN"), patch.object(p.openai_profile, "read_session_key", return_value=key):
+             patch.object(p.openai_cost, "published_rates", return_value=None), \
+             patch("builtins.input", side_effect=["RUN", "CONTINUE"]), patch.object(p.openai_profile, "read_session_key", return_value=key):
             code = b.dispatch(args, cfg)
         batch = next(Path(cfg["evidence_root"]).glob("*-batch-*"))
         doc = p.read_json(batch / "batch.json")
+        assert all(item["campaign"]["unknown_cost_acknowledged"] for item in doc["plans"])
         folders = [Path(item["folder"]) for item in doc["results"]]
         assert code == (2 if fail else 0), (code, doc)
         assert len(folders) == (1 if fail else 2)

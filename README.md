@@ -109,6 +109,8 @@ In the **same Windows PowerShell window**, start the menu below. At **Target/mod
 
 After a single scan, read **Execution status** and **Evidence folder**. Review the saved evidence and any gaps before interpreting detector flags.
 
+For a single scan or batch, if an OpenAI cost estimate is unavailable, `RUN` pauses before any scanner or key prompt. Choose **`P`** to enter your provider's current input/output rates in USD per million tokens, type uppercase **`CONTINUE`** to accept unknown cost, or press Enter to cancel. Entering rates returns to the plan for another `RUN`. Missing rates make the spending alert **INACTIVE**, even if a threshold is configured. Rates are not fetched automatically; estimates and alerts are not hard dollar caps. See the [operator guide](docs/operator-guide.md#review-the-plan-then-use-the-interactive-menu).
+
 For a batch of missing enabled OpenAI combinations, stay in the **same Windows PowerShell window** and run the command below. Review its plan, then type uppercase **`RUN`** at final confirmation and press **Enter**. Enter your OpenAI scan key when prompted.
 
 ```powershell
